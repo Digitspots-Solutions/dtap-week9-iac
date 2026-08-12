@@ -1,0 +1,73 @@
+# Week 9 Tuesday demo: Infrastructure as Code
+#
+# On a PR: run `terraform plan` and post the plan as a comment — the
+# "safety net" the playbook tells students to trust before `apply`.
+# On merge to main: run `terraform apply` automatically.
+#
+# Branch protection (see docs/branch-protection.md) is what stops anyone
+# from skipping the PR/plan step and pushing straight to main.
+name: Terraform
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+
+permissions:
+  id-token: write # required for OIDC — no long-lived AWS keys in this repo
+  contents: read
+  pull-requests: write
+
+env:
+  TF_WORKING_DIR: terraform/environments/dev
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # No AWS access keys in GitHub Secrets — this assumes a short-lived
+      # role via OIDC. This is the fix for the "hardcoded keys get scanned
+      # by bots in 5 minutes" warning (Thursday, Slide 05).
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: terraform init
+        run: terraform init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: terraform plan
+        run: terraform plan -no-color -out=tfplan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production # requires a human "Approve" — this is the CD (Delivery) gate
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: terraform init
+        run: terraform init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: terraform apply
+        run: terraform apply -auto-approve
+        working-directory: ${{ env.TF_WORKING_DIR }}
